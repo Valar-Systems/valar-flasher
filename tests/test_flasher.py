@@ -458,7 +458,7 @@ class Confirmation(Protected):
     def test_a_board_attached_after_confirmation_is_refused_untouched(self):
         s = vf.BenchSession("Blipscope", VNAME, self.vcfg, self.pcfg)
         s.allowed_macs = {COM18_MAC}
-        vf._port_serials = lambda: {"COM20": "90:70:69:00:00:99"}
+        vf._port_serials = lambda: {"COM20": "00:00:5E:00:53:05"}
         self.assertEqual(vf.bench_board("COM20", s), "FAILED")
         self.assertIn("not in the list confirmed", s.tiles["COM20"]["detail"])
         self.assertEqual(self.calls(), [])
@@ -713,10 +713,10 @@ class BoardFirmware(FeatureRig):
         self.assertIsNone(vf.image_project(other), "a blank image names nothing")
 
     def test_one_esptool_session_reads_chip_name_and_mac_and_writes_nothing(self):
-        os.environ.update(FAKE_CHIP="ESP32-C6", FAKE_MAC="40:4c:ca:57:2a:08")
+        os.environ.update(FAKE_CHIP="ESP32-C6", FAKE_MAC="00:00:5e:00:53:04")
         self.board(b"glasscalibur")
         chip, found, mac, _ = vf.inspect_board("COM9")
-        self.assertEqual((chip, found, mac), ("esp32c6", "glasscalibur", "40:4c:ca:57:2a:08"))
+        self.assertEqual((chip, found, mac), ("esp32c6", "glasscalibur", "00:00:5e:00:53:04"))
         self.assertEqual([c["sub"] for c in self.calls()], ["read_flash"])
         self.assertEqual(self.writes(), [])
 
@@ -742,8 +742,8 @@ class BoardFirmware(FeatureRig):
             self.assertIsNone(vf.firmware_mismatch(self.products, "Ropener", "esp32c6", found), found)
 
     def test_the_base_mac_is_taken_over_a_longer_eui64(self):
-        out = "MAC: 40:4c:ca:ff:fe:57:2a:08\nBASE MAC: 40:4c:ca:57:2a:08\nMAC_EXT: ff:fe\n"
-        self.assertEqual(vf._mac_in(out), "40:4c:ca:57:2a:08")
+        out = "MAC: 00:00:5e:ff:fe:00:53:04\nBASE MAC: 00:00:5e:00:53:04\nMAC_EXT: ff:fe\n"
+        self.assertEqual(vf._mac_in(out), "00:00:5e:00:53:04")
         self.assertEqual(vf._mac_in("MAC: 00:00:5E:00:53:01"), "00:00:5e:00:53:01")
 
 
@@ -797,14 +797,14 @@ class ConsoleChipFlash(FeatureRig):
         self.assertEqual([r["was"] for r in self.rows()], ["", "ropener"])
 
     def test_the_record_says_what_was_flashed_onto_which_board(self):
-        os.environ["FAKE_MAC"] = "40:4c:ca:57:2a:08"
+        os.environ["FAKE_MAC"] = "00:00:5e:00:53:04"
         with open(os.path.join(vf.fw_dir("Glasscalibur"), ".release_tag"), "w") as f:
             f.write("v2.1.0")
         self.run_once("Glasscalibur")
         row, = self.rows()
         self.assertEqual({k: row[k] for k in ("product", "version", "chip", "port", "mac", "result")},
                          {"product": "Glasscalibur", "version": "v2.1.0", "chip": "ESP32-C6",
-                          "port": "COM9", "mac": "40:4c:ca:57:2a:08", "result": "DONE"})
+                          "port": "COM9", "mac": "00:00:5e:00:53:04", "result": "DONE"})
         self.assertRegex(row["time"], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
 
     def test_a_failed_flash_is_recorded_and_sounds_different(self):
@@ -980,7 +980,7 @@ class ConnectedBoards(Rig):
     """BoardList: which connected boards the window may touch."""
     BLIP1, BLIP2, GLASS = "COM3", "COM4", "COM7"
     DETAILS = {"COM3": ("Blipscope", "00:00:5E:00:53:01"), "COM4": ("Blipscope", "00:00:5E:00:53:02"),
-               "COM7": ("USB JTAG/serial debug unit", "40:4C:CA:57:2A:08"), "COM9": ("CH340", None)}
+               "COM7": ("USB JTAG/serial debug unit", "00:00:5E:00:53:04"), "COM9": ("CH340", None)}
 
     def setUp(self):
         super().setUp()
@@ -996,7 +996,7 @@ class ConnectedBoards(Rig):
         """The bench report, 2026-10-14: an ESP32 plugged in before auto-flash went on,
         which dropped off USB and came back, sat IGNORED while auto-flash was on."""
         d = {"COM18": ("USB Serial Device", "00:00:5E:00:53:02"), "COM6": ("USB Serial Device", None),
-             "COM42": ("USB Serial Device", "A0:F2:62:9E:5C:A4")}
+             "COM42": ("USB Serial Device", "00:00:5E:00:53:06")}
         self.b.update(["COM18", "COM6"], details=d)              # flasher opens
         self.b.update(["COM18", "COM6", "COM42"], details=d)     # ESP32 plugged in, auto-flash still off
         self.b.update(["COM18", "COM6"], details=d)              # it drops off USB...
@@ -1026,7 +1026,7 @@ class ConnectedBoards(Rig):
         self.assertEqual(self.b.flashable(["COM9"]), ["COM9"], "replugged = a new board")
 
     def test_a_protected_board_is_ignored_and_cannot_be_switched_on(self):
-        json.dump({"macs": {"40:4c:ca:57:2a:08": "bench unit"}}, open(vf.PROTECTED_FILE, "w"))
+        json.dump({"macs": {"00:00:5e:00:53:04": "bench unit"}}, open(vf.PROTECTED_FILE, "w"))
         self.b.update([], details=self.DETAILS)
         self.b.update([self.GLASS], details=self.DETAILS)
         self.assertEqual(self.b.flashable([self.GLASS]), [])
