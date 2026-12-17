@@ -346,7 +346,7 @@ class PortAllowlist(Rig):
         self.assertEqual(sorted({c["port"] for c in self.calls()}), ["COM18"])
 
 
-COM6_MAC, COM15_SERIAL, COM18_MAC = "90:70:69:32:6e:64", "90706931E9D8", "90:70:69:31:e2:08"
+COM6_MAC, COM15_SERIAL, COM18_MAC = "00:00:5e:00:53:01", "00005E005303", "00:00:5e:00:53:02"
 
 
 class Protected(Rig):
@@ -356,7 +356,7 @@ class Protected(Rig):
     def setUp(self):
         super().setUp()
         with open(vf.PROTECTED_FILE, "w") as f:
-            json.dump({"macs": {COM6_MAC: "COM6 bench unit", "90:70:69:31:e9:d8": "COM15 Missileer"}}, f)
+            json.dump({"macs": {COM6_MAC: "COM6 bench unit", "00:00:5e:00:53:03": "COM15 Missileer"}}, f)
         self.pcfg = {"select": "variant", "variants": {VNAME: self.vcfg},
                      "provisioner": {
                                      "command": os.path.join(HERE, "fake_provisioner.py"),
@@ -367,7 +367,7 @@ class Protected(Rig):
         return vf.bench_board(port, s), s
 
     def test_protected_by_usb_serial_is_red_and_untouched(self):
-        vf._port_serials = lambda: {"COM6": "90:70:69:32:6E:64"}
+        vf._port_serials = lambda: {"COM6": "00:00:5E:00:53:01"}
         result, s = self.run_board("COM6")
         self.assertEqual(result, "FAILED")
         t = s.tiles["COM6"]
@@ -389,7 +389,7 @@ class Protected(Rig):
         self.assertEqual([c["sub"] for c in self.calls()], ["read_mac"], "nothing past the MAC read")
 
     def test_control_an_unprotected_board_is_done(self):
-        vf._port_serials = lambda: {"COM18": "90:70:69:31:E2:08"}
+        vf._port_serials = lambda: {"COM18": "00:00:5E:00:53:02"}
         os.environ["FAKE_MAC"] = COM18_MAC
         result, s = self.run_board("COM18")
         self.assertEqual(result, "DONE")
@@ -744,7 +744,7 @@ class BoardFirmware(FeatureRig):
     def test_the_base_mac_is_taken_over_a_longer_eui64(self):
         out = "MAC: 40:4c:ca:ff:fe:57:2a:08\nBASE MAC: 40:4c:ca:57:2a:08\nMAC_EXT: ff:fe\n"
         self.assertEqual(vf._mac_in(out), "40:4c:ca:57:2a:08")
-        self.assertEqual(vf._mac_in("MAC: 90:70:69:32:6E:64"), "90:70:69:32:6e:64")
+        self.assertEqual(vf._mac_in("MAC: 00:00:5E:00:53:01"), "00:00:5e:00:53:01")
 
 
 class ConsoleChipFlash(FeatureRig):
@@ -979,7 +979,7 @@ class Sounds(unittest.TestCase):
 class ConnectedBoards(Rig):
     """BoardList: which connected boards the window may touch."""
     BLIP1, BLIP2, GLASS = "COM3", "COM4", "COM7"
-    DETAILS = {"COM3": ("Blipscope", "90:70:69:32:6E:64"), "COM4": ("Blipscope", "90:70:69:31:E2:08"),
+    DETAILS = {"COM3": ("Blipscope", "00:00:5E:00:53:01"), "COM4": ("Blipscope", "00:00:5E:00:53:02"),
                "COM7": ("USB JTAG/serial debug unit", "40:4C:CA:57:2A:08"), "COM9": ("CH340", None)}
 
     def setUp(self):
@@ -995,7 +995,7 @@ class ConnectedBoards(Rig):
     def test_a_board_plugged_in_after_opening_is_flashable_even_if_it_reconnects(self):
         """The bench report, 2026-10-14: an ESP32 plugged in before auto-flash went on,
         which dropped off USB and came back, sat IGNORED while auto-flash was on."""
-        d = {"COM18": ("USB Serial Device", "90:70:69:31:E2:08"), "COM6": ("USB Serial Device", None),
+        d = {"COM18": ("USB Serial Device", "00:00:5E:00:53:02"), "COM6": ("USB Serial Device", None),
              "COM42": ("USB Serial Device", "A0:F2:62:9E:5C:A4")}
         self.b.update(["COM18", "COM6"], details=d)              # flasher opens
         self.b.update(["COM18", "COM6", "COM42"], details=d)     # ESP32 plugged in, auto-flash still off
@@ -1006,7 +1006,7 @@ class ConnectedBoards(Rig):
     def test_an_ignored_board_stays_ignored_when_replugged_known_by_its_serial(self):
         self.b.update([self.BLIP1], details=self.DETAILS)
         self.b.update([], details=self.DETAILS)                                 # unplugged...
-        self.b.update(["COM12"], details={"COM12": ("Blipscope", "90:70:69:32:6E:64")})   # ...back, another port
+        self.b.update(["COM12"], details={"COM12": ("Blipscope", "00:00:5E:00:53:01")})   # ...back, another port
         self.assertEqual(self.b.flashable(["COM12"]), [])
 
     def test_a_board_switched_to_ignored_by_hand_stays_ignored_when_replugged(self):
