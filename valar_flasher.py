@@ -710,7 +710,7 @@ def list_ports():
 # product's test board, another project's device. Kept in a local file, never in
 # the repo (it names this bench's hardware), at ~/.config/valar-flasher/
 # protected-macs.json or $VALAR_FLASHER_PROTECTED:
-#     {"macs": {"90:70:69:32:6e:64": "COM6 -- bench unit", ...}}
+#     {"macs": {"aa:bb:cc:dd:ee:ff": "COM6 -- bench unit", ...}}
 # Checked FIRST by the USB serial number the OS already holds (an S3's native USB
 # reports its MAC there), so a protected board is refused without even being
 # reset; then again by the MAC esptool reads, before any write.
@@ -719,7 +719,7 @@ PROTECTED_FILE = os.environ.get("VALAR_FLASHER_PROTECTED") or os.path.join(
 
 
 def norm_mac(s):
-    """'90:70:69:31:E2:08' / '90706931E208' / '90-70-..' -> '90:70:69:31:e2:08'; else None."""
+    """'AA:BB:CC:DD:EE:FF' / 'AABBCCDDEEFF' / 'AA-BB-..' -> 'aa:bb:cc:dd:ee:ff'; else None."""
     h = re.sub(r"[^0-9a-fA-F]", "", s or "").lower()
     return ":".join(h[i:i + 2] for i in range(0, 12, 2)) if len(h) == 12 else None
 
