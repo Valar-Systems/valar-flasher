@@ -216,7 +216,7 @@ ID, so three guards stand between bench mode and the wrong board:
 
 - **Protected boards.** List them in `~/.config/valar-flasher/protected-macs.json`
   (never in this repo — it names your bench's hardware):
-  `{"macs": {"90:70:69:32:6e:64": "COM6 -- configured bench unit"}}`.
+  `{"macs": {"AA:BB:CC:DD:EE:FF": "COM6 -- configured bench unit"}}`.
   A protected board is refused on any port, in any mode: first by the USB serial
   number the OS already holds, so it is not even reset, then again by the MAC
   esptool reads, before any write. Its tile goes red. A list that exists but
