@@ -5,12 +5,20 @@ Two comparisons, LF-normalised (git stores LF):
   1. against the file at the commit recorded in scan_image.SOURCE.json -- proves the
      copy is faithful to a real upstream version;
   2. against valar-scopes MAIN -- fails when upstream has moved on, so the copy
-     cannot quietly go stale. (Before the upstream PR merges, main has no such file:
-     that is reported and not counted as drift.)
+     cannot quietly go stale.
 
-    python tools/check_vendored_scan.py [--selftest]
+A side that cannot be read is never a pass. Any failed read (a 404, any other HTTP
+status, a network error, a timeout) is CANNOT OBSERVE, exit 2: nothing was compared,
+and the check says so. (A missing file at main used to pass as "upstream PR not
+merged -- not drift"; once upstream stopped serving the file, that pass would have
+held for ever while comparing nothing.) A difference on a side that WAS read is
+exit 1, and wins over 2.
+
+    python tools/check_vendored_scan.py [--selftest] [--main-ref REF]
+
+--main-ref (default main) names the ref for comparison 2, so the unreadable-main
+case can be shown red on the real network.
 """
-import hashlib
 import json
 import os
 import sys
@@ -20,65 +28,118 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def fetch(repo, ref, path):
+def fetch(repo, ref, path, opener=urllib.request.urlopen):
+    """(bytes, None) on a 200; (None, reason) on ANY failed read. Never raises for one."""
     url = f"https://raw.githubusercontent.com/{repo}/{ref}/{path}"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "valar-flasher-ci"}),
-                                    timeout=30) as r:
-            return r.read()
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        raise
+        with opener(urllib.request.Request(url, headers={"User-Agent": "valar-flasher-ci"}), timeout=30) as r:
+            if r.status != 200:
+                return None, f"HTTP {r.status}"
+            return r.read(), None
+    except urllib.error.HTTPError as e:  # before URLError: it is one
+        return None, f"HTTP {e.code}"
+    except (urllib.error.URLError, OSError) as e:  # a timeout is an OSError
+        return None, f"{type(e).__name__}: {getattr(e, 'reason', e)}"
 
 
 def norm(b):
     return b.replace(b"\r\n", b"\n")
 
 
-def verdict(local, at_commit, at_main):
-    """(ok, lines). Pure, so the selftest can drive every branch."""
-    lines, ok = [], True
+def verdict(local, at_commit, at_main, why_commit="unreadable", why_main="unreadable"):
+    """(exit code, lines): 0 identical to both; 1 a side that was read differs;
+    2 a side could not be read and nothing that was read differs. Pure, so the
+    selftest can drive every branch."""
+    lines, differs, blind = [], False, False
     if at_commit is None:
-        return False, ["the recorded upstream commit has no scan_image.py -- SOURCE is wrong"]
-    if norm(local) != norm(at_commit):
-        ok = False
+        blind = True
+        lines.append(f"CANNOT OBSERVE the recorded upstream commit ({why_commit}) -- not compared; "
+                     "check SOURCE and the network")
+    elif norm(local) != norm(at_commit):
+        differs = True
         lines.append("DIFFERS from the recorded upstream commit -- it was edited here; change it upstream")
     else:
         lines.append("identical to the recorded upstream commit")
     if at_main is None:
-        lines.append("valar-scopes main has no scan_image.py yet (upstream PR not merged) -- not drift")
+        blind = True
+        lines.append(f"CANNOT OBSERVE valar-scopes main ({why_main}) -- not compared, so not a pass")
     elif norm(local) != norm(at_main):
-        ok = False
+        differs = True
         lines.append("DIFFERS from valar-scopes main -- upstream moved; re-vendor and update SOURCE")
     else:
         lines.append("identical to valar-scopes main")
-    return ok, lines
+    return (1 if differs else 2 if blind else 0), lines
+
+
+class _Resp:
+    status = 200
+
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _opener(exc=None, body=b"x"):
+    def op(req, timeout):
+        if exc is not None:
+            raise exc
+        return _Resp(body)
+    return op
+
+
+def _http(code):
+    return urllib.error.HTTPError("https://example.invalid/", code, "x", {}, None)
 
 
 def selftest():
     a, b = b"x = 1\n", b"x = 2\n"
-    cases = [("clean", (a, a, a), True), ("crlf is not drift", (a.replace(b"\n", b"\r\n"), a, a), True),
-             ("edited locally", (b, a, a), False), ("upstream moved", (a, a, b), False),
-             ("upstream not merged yet", (a, a, None), True), ("bad SOURCE commit", (a, None, a), False)]
+    cases = [("clean", (a, a, a), 0), ("crlf is not drift", (a.replace(b"\n", b"\r\n"), a, a), 0),
+             ("edited locally", (b, a, a), 1), ("upstream moved", (a, a, b), 1),
+             ("main unreadable is not a pass", (a, a, None), 2), ("recorded commit unreadable", (a, None, a), 2),
+             ("both unreadable", (a, None, None), 2), ("edited locally and main unreadable", (b, a, None), 1)]
     bad = 0
     for name, args, want in cases:
         got = verdict(*args)[0]
         bad += got != want
-        print(f"  {'PASS' if got == want else 'FAIL'}  {name}")
-    print("SELFTEST " + ("PASSED" if not bad else "FAILED"))
+        print(f"  {'PASS' if got == want else 'FAIL'}  {name}: exit {got}, want {want}")
+    reads = [("fetch 200", _opener(body=b"x"), (b"x", None)),
+             ("fetch 404", _opener(_http(404)), (None, "HTTP 404")),
+             ("fetch 403", _opener(_http(403)), (None, "HTTP 403")),
+             ("fetch 500", _opener(_http(500)), (None, "HTTP 500")),
+             ("fetch URLError", _opener(urllib.error.URLError("no route")), (None, "URLError: no route")),
+             ("fetch timeout", _opener(TimeoutError("timed out")), (None, "TimeoutError: timed out"))]
+    for name, op, want in reads:
+        try:
+            got = fetch("o/r", "main", "p", opener=op)
+        except Exception as e:  # a raise is a FAIL, never a crash of the selftest
+            got = ("raised", f"{type(e).__name__}: {e}")
+        bad += got != want
+        print(f"  {'PASS' if got == want else 'FAIL'}  {name}: {got!r}")
+    print(f"SELFTEST {'PASSED' if not bad else 'FAILED'} ({len(cases) + len(reads) - bad} of {len(cases) + len(reads)})")
     return 1 if bad else 0
 
 
 def main():
     if "--selftest" in sys.argv:
         return selftest()
+    ref = sys.argv[sys.argv.index("--main-ref") + 1] if "--main-ref" in sys.argv else "main"
     src = json.load(open(os.path.join(ROOT, "scan_image.SOURCE.json")))
     local = open(os.path.join(ROOT, "scan_image.py"), "rb").read()
-    ok, lines = verdict(local, fetch(src["repo"], src["commit"], src["path"]),
-                        fetch(src["repo"], "main", src["path"]))
+    at_commit, why_commit = fetch(src["repo"], src["commit"], src["path"])
+    at_main, why_main = fetch(src["repo"], ref, src["path"])
+    code, lines = verdict(local, at_commit, at_main, why_commit, why_main)
     print("\n".join(lines))
-    return 0 if ok else 1
+    print({0: "RESULT: OK", 1: "RESULT: DIFFERS (exit 1)",
+           2: "RESULT: CANNOT OBSERVE (exit 2) -- a read failed; this is not a pass"}[code])
+    return code
 
 
 if __name__ == "__main__":
