@@ -6,6 +6,7 @@ the provisioner is tests/fake_provisioner.py.
 """
 import csv
 import hashlib
+import io
 import json
 import re
 import os
@@ -1055,6 +1056,50 @@ class Vendored(unittest.TestCase):
             # LF-normalised: git stores LF, and a Windows checkout may hand us CRLF.
             got = hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest()
         self.assertEqual(got, src["sha256"], "scan_image.py was edited here -- change it upstream and re-vendor")
+
+
+class GitHubUserAgent(unittest.TestCase):
+    """The flasher's one User-Agent takes the standing form name/ver (support address), checked whole, and every
+    request it makes carries it. No token is set and no real token file is read: HERE is an empty folder here."""
+    RULE = r"[a-z0-9-]+/\S+ \(support@valarsystems\.com\)"
+
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        self.saved = (vf.HERE, os.environ.pop("GITHUB_TOKEN", None))
+        vf.HERE = self.td
+
+    def tearDown(self):
+        vf.HERE = self.saved[0]
+        if self.saved[1] is not None:
+            os.environ["GITHUB_TOKEN"] = self.saved[1]
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    def test_the_user_agent_takes_the_standing_form(self):
+        ua = vf._gh_headers().get("User-Agent") or ""
+        self.assertIsNotNone(re.fullmatch(self.RULE, ua), "the User-Agent is not name/ver (support address)")
+
+    def test_a_request_carries_it(self):
+        from unittest import mock
+        sent = {}
+
+        def fake_urlopen(req, timeout=None):
+            sent["ua"] = req.get_header("User-agent")
+            return io.BytesIO(b"{}")
+        with mock.patch.object(vf.urllib.request, "urlopen", fake_urlopen):
+            vf._gh_json("https://example.invalid/x")
+        self.assertIsNotNone(re.fullmatch(self.RULE, sent.get("ua") or ""), "the request does not carry it")
+
+    def test_every_request_in_the_flasher_carries_it(self):
+        # All of them go through _gh_headers(); a Request without it, or a urlopen of a bare URL, would send
+        # Python's default User-Agent instead.
+        lines = open(os.path.join(ROOT, "valar_flasher.py"), encoding="utf-8").read().splitlines()
+        made = [ln for ln in lines if "urllib.request.Request(" in ln]
+        self.assertTrue(made, "CONTROL: the flasher builds requests")
+        bare = [ln for ln in made if "headers=_gh_headers()" not in ln]
+        self.assertEqual(len(bare), 0, f"{len(bare)} of {len(made)} Request(s) without _gh_headers()")
+        opens = [ln for ln in lines if "urlopen(" in ln]
+        direct = [ln for ln in opens if "urlopen(req" not in ln]
+        self.assertEqual(len(direct), 0, f"{len(direct)} of {len(opens)} urlopen(s) not opening a built request")
 
 
 if __name__ == "__main__":
