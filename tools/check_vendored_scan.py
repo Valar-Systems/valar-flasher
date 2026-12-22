@@ -19,6 +19,7 @@ exit 1, and wins over 2.
 --main-ref (default main) names the ref for comparison 2, so the unreadable-main
 case can be shown red on the real network.
 """
+import http.client
 import json
 import os
 import sys
@@ -38,7 +39,8 @@ def fetch(repo, ref, path, opener=urllib.request.urlopen):
             return r.read(), None
     except urllib.error.HTTPError as e:  # before URLError: it is one
         return None, f"HTTP {e.code}"
-    except (urllib.error.URLError, OSError) as e:  # a timeout is an OSError
+    # a timeout is an OSError; a cut-short body (IncompleteRead) is an HTTPException; a bad URL is a ValueError
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
         return None, f"{type(e).__name__}: {getattr(e, 'reason', e)}"
 
 
@@ -72,12 +74,12 @@ def verdict(local, at_commit, at_main, why_commit="unreadable", why_main="unread
 
 
 class _Resp:
-    status = 200
-
-    def __init__(self, body):
-        self.body = body
+    def __init__(self, body, status=200, read_exc=None):
+        self.body, self.status, self.read_exc = body, status, read_exc
 
     def read(self):
+        if self.read_exc is not None:
+            raise self.read_exc
         return self.body
 
     def __enter__(self):
@@ -87,11 +89,11 @@ class _Resp:
         return False
 
 
-def _opener(exc=None, body=b"x"):
+def _opener(exc=None, body=b"x", status=200, read_exc=None):
     def op(req, timeout):
         if exc is not None:
             raise exc
-        return _Resp(body)
+        return _Resp(body, status, read_exc)
     return op
 
 
@@ -115,7 +117,11 @@ def selftest():
              ("fetch 403", _opener(_http(403)), (None, "HTTP 403")),
              ("fetch 500", _opener(_http(500)), (None, "HTTP 500")),
              ("fetch URLError", _opener(urllib.error.URLError("no route")), (None, "URLError: no route")),
-             ("fetch timeout", _opener(TimeoutError("timed out")), (None, "TimeoutError: timed out"))]
+             ("fetch timeout", _opener(TimeoutError("timed out")), (None, "TimeoutError: timed out")),
+             ("fetch 206", _opener(status=206), (None, "HTTP 206")),
+             ("fetch 200, body read fails", _opener(read_exc=http.client.IncompleteRead(b"abc", 2)),
+              (None, "IncompleteRead: IncompleteRead(3 bytes read, 2 more expected)")),
+             ("fetch InvalidURL", _opener(http.client.InvalidURL("bad")), (None, "InvalidURL: bad"))]
     for name, op, want in reads:
         try:
             got = fetch("o/r", "main", "p", opener=op)
@@ -130,7 +136,13 @@ def selftest():
 def main():
     if "--selftest" in sys.argv:
         return selftest()
-    ref = sys.argv[sys.argv.index("--main-ref") + 1] if "--main-ref" in sys.argv else "main"
+    ref = "main"
+    if "--main-ref" in sys.argv:
+        i = sys.argv.index("--main-ref") + 1
+        if i >= len(sys.argv):
+            print("usage: check_vendored_scan.py [--selftest] [--main-ref REF] -- nothing compared")
+            return 2
+        ref = sys.argv[i]
     src = json.load(open(os.path.join(ROOT, "scan_image.SOURCE.json")))
     local = open(os.path.join(ROOT, "scan_image.py"), "rb").read()
     at_commit, why_commit = fetch(src["repo"], src["commit"], src["path"])
