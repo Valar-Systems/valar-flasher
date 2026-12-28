@@ -167,7 +167,7 @@ def starting_variant(product, pcfg):
 def _gh_headers():
     """Auth only needed for a PRIVATE repo. Set GITHUB_TOKEN, or drop a token in
     'github_token.txt' next to this script."""
-    h = {"User-Agent": "valar-flasher"}
+    h = {"User-Agent": "valar-flasher/1 (support@valarsystems.com)"}
     tok = os.environ.get("GITHUB_TOKEN")
     tf = os.path.join(HERE, "github_token.txt")
     if not tok and os.path.exists(tf):
