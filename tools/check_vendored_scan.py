@@ -22,18 +22,23 @@ case can be shown red on the real network.
 import http.client
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# This check's User-Agent takes the standing form name/ver (support address). The selftest checks the header fetch
+# SENDS against UA_RULE, whole string, so neither this constant nor the call site can drift back to a bare name unnoticed.
+USER_AGENT = "valar-flasher-ci/1 (support@valarsystems.com)"
+UA_RULE = r"[a-z0-9-]+/\S+ \(support@valarsystems\.com\)"
 
 
 def fetch(repo, ref, path, opener=urllib.request.urlopen):
     """(bytes, None) on a 200; (None, reason) on ANY failed read. Never raises for one."""
     url = f"https://raw.githubusercontent.com/{repo}/{ref}/{path}"
     try:
-        with opener(urllib.request.Request(url, headers={"User-Agent": "valar-flasher-ci"}), timeout=30) as r:
+        with opener(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=30) as r:
             if r.status != 200:
                 return None, f"HTTP {r.status}"
             return r.read(), None
@@ -129,7 +134,21 @@ def selftest():
             got = ("raised", f"{type(e).__name__}: {e}")
         bad += got != want
         print(f"  {'PASS' if got == want else 'FAIL'}  {name}: {got!r}")
-    print(f"SELFTEST {'PASSED' if not bad else 'FAILED'} ({len(cases) + len(reads) - bad} of {len(cases) + len(reads)})")
+    sent = {}
+
+    def ua_op(req, timeout):  # records what the request carries; the value itself is never printed
+        sent["ua"] = req.get_header("User-agent")
+        return _Resp(b"x")
+    try:
+        fetch("o/r", "main", "p", opener=ua_op)
+    except Exception:  # a raise is a FAIL, never a crash of the selftest
+        pass
+    ua_ok = re.fullmatch(UA_RULE, sent.get("ua") or "") is not None
+    bad += not ua_ok
+    print(f"  {'PASS' if ua_ok else 'FAIL'}  fetch sends a User-Agent of the form name/ver (support address): "
+          f"{'yes' if ua_ok else 'no'}")
+    total = len(cases) + len(reads) + 1
+    print(f"SELFTEST {'PASSED' if not bad else 'FAILED'} ({total - bad} of {total})")
     return 1 if bad else 0
 
 
